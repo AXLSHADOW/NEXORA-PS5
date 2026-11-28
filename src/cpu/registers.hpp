@@ -41,6 +41,8 @@ struct CpuState {
     std::uint64_t rflags{0x202}; // IF (bit 9) and reserved bit 1 set by default
     bool halted{false};
     std::uint64_t instructions_executed{0};
+    std::uint64_t fs_base{0};
+    std::uint64_t gs_base{0};
 
     [[nodiscard]] std::uint64_t read_gpr64(std::size_t index) const noexcept;
     void write_gpr64(std::size_t index, std::uint64_t value) noexcept;

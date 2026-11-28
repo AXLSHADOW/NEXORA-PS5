@@ -13,6 +13,11 @@ set(NEXORA_CORE_SOURCES
     src/cpu/decoder.cpp
     src/cpu/flags.cpp
     src/cpu/registers.cpp
+    src/kernel/kernel.cpp
+    src/kernel/process.cpp
+    src/kernel/scheduler.cpp
+    src/kernel/sync.cpp
+    src/kernel/thread.cpp
     src/loader/elf64_loader.cpp
     src/loader/elf64_parser.cpp
     src/memory/address_space.cpp
@@ -28,6 +33,12 @@ set(NEXORA_CORE_HEADERS
     src/cpu/flags.hpp
     src/cpu/instruction.hpp
     src/cpu/registers.hpp
+    src/kernel/kernel.hpp
+    src/kernel/kernel_error.hpp
+    src/kernel/process.hpp
+    src/kernel/scheduler.hpp
+    src/kernel/sync.hpp
+    src/kernel/thread.hpp
     src/loader/elf64.hpp
     src/loader/elf64_loader.hpp
     src/loader/elf64_parser.hpp
@@ -68,6 +79,12 @@ if(NEXORA_BUILD_TESTS)
         tests/cpu/test_cpu_memory_protection.cpp
         tests/loader/test_elf64_parser.cpp
         tests/loader/test_elf64_loader.cpp
+        tests/kernel/test_kernel_thread.cpp
+        tests/kernel/test_kernel_process.cpp
+        tests/kernel/test_kernel_sync.cpp
+        tests/kernel/test_kernel_scheduler.cpp
+        tests/kernel/test_kernel_integration.cpp
+        tests/kernel/test_kernel_audit_regressions.cpp
         tests/memory/test_memory.cpp
         tests/memory/test_page_table.cpp
         tests/memory/test_address_space.cpp

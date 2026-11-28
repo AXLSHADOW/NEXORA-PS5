@@ -5,20 +5,71 @@
 namespace nexora {
 
 Cpu::Cpu(GuestMemory& memory)
-    : memory_(memory), decoder_(memory) {}
+    : memory_(&memory), decoder_(memory) {}
 
 CpuState& Cpu::state() noexcept { return state_; }
 const CpuState& Cpu::state() const noexcept { return state_; }
 
+void Cpu::bind_memory(GuestMemory& memory) noexcept {
+    memory_ = &memory;
+    decoder_.bind_memory(memory);
+}
+
+void Cpu::unbind_memory() noexcept {
+    memory_ = nullptr;
+    decoder_.unbind_memory();
+}
+
+void Cpu::load_context(const CpuState& state) noexcept {
+    state_ = state;
+}
+
+void Cpu::save_context(CpuState& state) const noexcept {
+    state = state_;
+}
+
+CpuExecutionResult Cpu::execute(std::uint64_t instruction_budget) {
+    CpuExecutionResult result;
+    std::uint64_t executed = 0;
+    try {
+        while (executed < instruction_budget) {
+            if (state_.halted) {
+                result.status = CpuStatus::Halted;
+                result.instructions_executed = executed;
+                return result;
+            }
+            if (!step()) {
+                result.status = CpuStatus::Halted;
+                result.instructions_executed = executed;
+                return result;
+            }
+            ++executed;
+        }
+        result.status = state_.halted ? CpuStatus::Halted : CpuStatus::BudgetExhausted;
+        result.instructions_executed = executed;
+    } catch (const std::exception& e) {
+        result.status = CpuStatus::Faulted;
+        result.instructions_executed = executed;
+        result.fault_message = e.what();
+    }
+    return result;
+}
+
 void Cpu::push64(std::uint64_t value) {
+    if (!memory_) {
+        throw CpuExecutionException(state_.rip, "CPU execution fault: No guest memory bound");
+    }
     auto& rsp = state_.gpr[static_cast<std::size_t>(Reg64::RSP)];
     rsp -= 8;
-    memory_.write64(rsp, value);
+    memory_->write64(rsp, value);
 }
 
 std::uint64_t Cpu::pop64() {
+    if (!memory_) {
+        throw CpuExecutionException(state_.rip, "CPU execution fault: No guest memory bound");
+    }
     auto& rsp = state_.gpr[static_cast<std::size_t>(Reg64::RSP)];
-    const auto val = memory_.read64(rsp);
+    const auto val = memory_->read64(rsp);
     rsp += 8;
     return val;
 }
@@ -52,6 +103,17 @@ std::uint64_t Cpu::compute_effective_address(const DecodedInstruction& instr, st
     return 0;
 }
 
+std::uint64_t Cpu::resolve_memory_address(const DecodedInstruction& instr, std::uint64_t next_rip) const {
+    const auto offset = compute_effective_address(instr, next_rip);
+    std::uint64_t seg_base = 0;
+    if (instr.ea.segment == SegmentOverride::FS) {
+        seg_base = state_.fs_base;
+    } else if (instr.ea.segment == SegmentOverride::GS) {
+        seg_base = state_.gs_base;
+    }
+    return seg_base + offset;
+}
+
 std::uint64_t Cpu::read_rm(const DecodedInstruction& instr, std::uint64_t next_rip) const {
     if (instr.ea.mode == AddressingMode::DirectRegister) {
         switch (instr.op_size) {
@@ -66,12 +128,16 @@ std::uint64_t Cpu::read_rm(const DecodedInstruction& instr, std::uint64_t next_r
         }
     }
 
-    const auto addr = compute_effective_address(instr, next_rip);
+    if (!memory_) {
+        throw CpuExecutionException(instr.instruction_rip, "CPU execution fault: No guest memory bound");
+    }
+
+    const auto addr = resolve_memory_address(instr, next_rip);
     switch (instr.op_size) {
-        case OperandSize::Byte:  return memory_.read8(addr);
-        case OperandSize::Word:  return memory_.read16(addr);
-        case OperandSize::Dword: return memory_.read32(addr);
-        case OperandSize::Qword: return memory_.read64(addr);
+        case OperandSize::Byte:  return memory_->read8(addr);
+        case OperandSize::Word:  return memory_->read16(addr);
+        case OperandSize::Dword: return memory_->read32(addr);
+        case OperandSize::Qword: return memory_->read64(addr);
     }
     return 0;
 }
@@ -95,19 +161,23 @@ void Cpu::write_rm(const DecodedInstruction& instr, std::uint64_t value, std::ui
         }
     }
 
-    const auto addr = compute_effective_address(instr, next_rip);
+    if (!memory_) {
+        throw CpuExecutionException(instr.instruction_rip, "CPU execution fault: No guest memory bound");
+    }
+
+    const auto addr = resolve_memory_address(instr, next_rip);
     switch (instr.op_size) {
         case OperandSize::Byte:
-            memory_.write8(addr, static_cast<std::uint8_t>(value));
+            memory_->write8(addr, static_cast<std::uint8_t>(value));
             break;
         case OperandSize::Word:
-            memory_.write16(addr, static_cast<std::uint16_t>(value));
+            memory_->write16(addr, static_cast<std::uint16_t>(value));
             break;
         case OperandSize::Dword:
-            memory_.write32(addr, static_cast<std::uint32_t>(value));
+            memory_->write32(addr, static_cast<std::uint32_t>(value));
             break;
         case OperandSize::Qword:
-            memory_.write64(addr, value);
+            memory_->write64(addr, value);
             break;
     }
 }
@@ -285,6 +355,9 @@ void Cpu::execute_alu(Mnemonic m, OperandSize size, std::uint64_t lhs, std::uint
 }
 
 bool Cpu::step() {
+    if (!memory_) {
+        throw CpuExecutionException(state_.rip, "CPU execution fault: No guest memory bound");
+    }
     if (state_.halted) return false;
 
     const auto rip = state_.rip;

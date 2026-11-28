@@ -44,8 +44,15 @@ enum class AddressingMode : std::uint8_t {
     MemoryRipRelative
 };
 
+enum class SegmentOverride : std::uint8_t {
+    None,
+    FS,
+    GS
+};
+
 struct EffectiveAddress {
     AddressingMode mode{AddressingMode::DirectRegister};
+    SegmentOverride segment{SegmentOverride::None};
     std::size_t base_reg{0};
     std::size_t index_reg{0};
     std::uint8_t scale{1};

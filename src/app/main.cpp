@@ -15,7 +15,7 @@ namespace {
 void print_banner() {
     std::cout << "====================================================================\n";
     std::cout << "  NEXORA — PlayStation 5 Architecture Emulator (Windows x64)\n";
-    std::cout << "  Core Engine: nexora_core | Milestone: M0.4.1 Loader Hardening\n";
+    std::cout << "  Core Engine: nexora_core | Milestone: M0.6 Kernel Hardening & Integration\n";
     std::cout << "====================================================================\n\n";
 }
 

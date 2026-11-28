@@ -19,11 +19,18 @@ void run_cpu_memory_protection_tests();
 
 void run_elf64_parser_tests();
 void run_elf64_loader_tests();
+
+void run_kernel_thread_tests();
+void run_kernel_process_tests();
+void run_kernel_sync_tests();
+void run_kernel_scheduler_tests();
+void run_kernel_integration_tests();
+void run_kernel_audit_regression_tests();
 }
 
 int main() {
     std::cout << "============================================================\n";
-    std::cout << "  NEXORA Unit Test Suite (M0.4.1 Loader Hardening)\n";
+    std::cout << "  NEXORA Unit Test Suite (M0.6 Kernel Hardening & Integration)\n";
     std::cout << "============================================================\n\n";
 
     int failed = 0;
@@ -60,9 +67,17 @@ int main() {
     run_suite("ELF64 Parser Validation & Bounds Enforcement", nexora::run_elf64_parser_tests);
     run_suite("ELF64 Loader Virtual Memory & Execution Fixture", nexora::run_elf64_loader_tests);
 
+    // Process & Thread Environment Suite (M0.5 & M0.6)
+    run_suite("Kernel Thread Lifecycle & Context Isolation", nexora::run_kernel_thread_tests);
+    run_suite("Kernel Process Model & Address Space Isolation", nexora::run_kernel_process_tests);
+    run_suite("Kernel Guest Synchronization Primitives", nexora::run_kernel_sync_tests);
+    run_suite("Kernel Cooperative Scheduler & Dispatch", nexora::run_kernel_scheduler_tests);
+    run_suite("Kernel Hardening & Subsystem Integration", nexora::run_kernel_integration_tests);
+    run_suite("Kernel Audit Lifecycle Regression Suite", nexora::run_kernel_audit_regression_tests);
+
     std::cout << "\n============================================================\n";
     if (failed == 0) {
-        std::cout << "  ALL NEXORA M0.4.1 TESTS PASSED SUCCESSFULLY!\n";
+        std::cout << "  ALL NEXORA M0.6 TESTS PASSED SUCCESSFULLY!\n";
         std::cout << "============================================================\n";
         return 0;
     } else {

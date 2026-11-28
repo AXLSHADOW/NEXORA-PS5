@@ -99,6 +99,8 @@ void CpuState::reset() noexcept {
     rflags = 0x202; // IF (bit 9) and reserved bit 1 set
     halted = false;
     instructions_executed = 0;
+    fs_base = 0;
+    gs_base = 0;
 }
 
 std::string_view get_reg64_name(std::size_t index) noexcept {

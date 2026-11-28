@@ -1,5 +1,5 @@
 #include "loader/elf64_parser.hpp"
-#include <cassert>
+#include "../test_framework.hpp"
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -67,11 +67,11 @@ void test_valid_elf64_parsing() {
     const auto bin = build_elf_binary(ehdr, {phdr});
 
     const auto parsed = Elf64Parser::parse(bin);
-    assert(parsed.is_valid());
-    assert(parsed.entry_point() == 0x400000);
-    assert(parsed.program_headers.size() == 1);
-    assert(parsed.load_segments().size() == 1);
-    assert(parsed.load_segments()[0].p_vaddr == 0x400000);
+    TEST_ASSERT(parsed.is_valid());
+    TEST_ASSERT(parsed.entry_point() == 0x400000);
+    TEST_ASSERT(parsed.program_headers.size() == 1);
+    TEST_ASSERT(parsed.load_segments().size() == 1);
+    TEST_ASSERT(parsed.load_segments()[0].p_vaddr == 0x400000);
 }
 
 void test_invalid_magic_rejection() {
@@ -81,9 +81,9 @@ void test_invalid_magic_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidMagic);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidMagic);
     }
 }
 
@@ -94,9 +94,9 @@ void test_elfclass32_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::UnsupportedClass);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::UnsupportedClass);
     }
 }
 
@@ -107,9 +107,9 @@ void test_big_endian_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::UnsupportedEndianness);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::UnsupportedEndianness);
     }
 }
 
@@ -120,9 +120,9 @@ void test_unsupported_version_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::UnsupportedVersion);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::UnsupportedVersion);
     }
 }
 
@@ -133,9 +133,9 @@ void test_unsupported_architecture_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::UnsupportedArchitecture);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::UnsupportedArchitecture);
     }
 }
 
@@ -146,9 +146,9 @@ void test_unsupported_type_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::UnsupportedType);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::UnsupportedType);
     }
 }
 
@@ -159,9 +159,9 @@ void test_et_dyn_unsupported_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException for ET_DYN");
+        TEST_ASSERT(false && "Should have thrown LoaderException for ET_DYN");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::UnsupportedType);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::UnsupportedType);
     }
 }
 
@@ -173,9 +173,9 @@ void test_strict_wx_violation_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException for W^X violation");
+        TEST_ASSERT(false && "Should have thrown LoaderException for W^X violation");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidSegmentPermissions);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidSegmentPermissions);
     }
 }
 
@@ -183,9 +183,9 @@ void test_truncated_file_rejection() {
     std::vector<std::uint8_t> short_data(32, 0); // Less than 64 bytes
     try {
         static_cast<void>(Elf64Parser::parse(short_data));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::TruncatedFile);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::TruncatedFile);
     }
 }
 
@@ -196,9 +196,9 @@ void test_invalid_header_size_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidHeaderSize);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidHeaderSize);
     }
 }
 
@@ -211,9 +211,9 @@ void test_filesz_exceeds_memsz_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidSegmentSize);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidSegmentSize);
     }
 }
 
@@ -225,9 +225,9 @@ void test_non_canonical_address_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::AddressOverflow);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::AddressOverflow);
     }
 }
 
@@ -240,9 +240,9 @@ void test_address_overflow_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::AddressOverflow);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::AddressOverflow);
     }
 }
 
@@ -254,9 +254,9 @@ void test_invalid_alignment_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidAlignment);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidAlignment);
     }
 
     // Incongruent alignment test: p_vaddr % p_align != p_offset % p_align
@@ -267,9 +267,9 @@ void test_invalid_alignment_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin2));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidAlignment);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidAlignment);
     }
 }
 
@@ -295,9 +295,9 @@ void test_overlapping_load_segments_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException");
+        TEST_ASSERT(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::OverlappingSegments);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::OverlappingSegments);
     }
 }
 
@@ -309,9 +309,9 @@ void test_section_header_truncation_rejection() {
 
     try {
         static_cast<void>(Elf64Parser::parse(bin));
-        assert(false && "Should have thrown LoaderException for truncated section header");
+        TEST_ASSERT(false && "Should have thrown LoaderException for truncated section header");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::TruncatedFile);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::TruncatedFile);
     }
 }
 

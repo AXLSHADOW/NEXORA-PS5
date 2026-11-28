@@ -3,7 +3,7 @@
 #include "loader/elf64_loader.hpp"
 #include "loader/loader_error.hpp"
 #include "memory/memory.hpp"
-#include <cassert>
+#include "../test_framework.hpp"
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -64,15 +64,15 @@ void test_segment_loading_and_content() {
     const auto parsed = Elf64Parser::parse(bin);
     const auto result = Elf64Loader::load(parsed, memory);
 
-    assert(result.entry_point == 0x400000);
-    assert(result.segments.size() == 1);
-    assert(result.total_file_bytes == 4);
-    assert(result.total_bss_bytes == 0);
+    TEST_ASSERT(result.entry_point == 0x400000);
+    TEST_ASSERT(result.segments.size() == 1);
+    TEST_ASSERT(result.total_file_bytes == 4);
+    TEST_ASSERT(result.total_bss_bytes == 0);
 
-    assert(memory.fetch8(0x400000) == 0xAA);
-    assert(memory.fetch8(0x400001) == 0xBB);
-    assert(memory.fetch8(0x400002) == 0xCC);
-    assert(memory.fetch8(0x400003) == 0xDD);
+    TEST_ASSERT(memory.fetch8(0x400000) == 0xAA);
+    TEST_ASSERT(memory.fetch8(0x400001) == 0xBB);
+    TEST_ASSERT(memory.fetch8(0x400002) == 0xCC);
+    TEST_ASSERT(memory.fetch8(0x400003) == 0xDD);
 }
 
 void test_bss_zero_initialization() {
@@ -85,13 +85,13 @@ void test_bss_zero_initialization() {
     const auto parsed = Elf64Parser::parse(bin);
     const auto result = Elf64Loader::load(parsed, memory);
 
-    assert(result.total_file_bytes == 2);
-    assert(result.total_bss_bytes == 6);
+    TEST_ASSERT(result.total_file_bytes == 2);
+    TEST_ASSERT(result.total_bss_bytes == 6);
 
-    assert(memory.fetch8(0x400000) == 0x11);
-    assert(memory.fetch8(0x400001) == 0x22);
+    TEST_ASSERT(memory.fetch8(0x400000) == 0x11);
+    TEST_ASSERT(memory.fetch8(0x400001) == 0x22);
     for (std::uint64_t i = 0x400002; i < 0x400008; ++i) {
-        assert(memory.fetch8(i) == 0x00);
+        TEST_ASSERT(memory.fetch8(i) == 0x00);
     }
 }
 
@@ -105,14 +105,14 @@ void test_permission_enforcement_and_wx() {
     const auto parsed = Elf64Parser::parse(bin);
     static_cast<void>(Elf64Loader::load(parsed, memory));
 
-    assert(memory.read8(0x400000) == 0x90);
-    assert(memory.fetch8(0x400000) == 0x90);
+    TEST_ASSERT(memory.read8(0x400000) == 0x90);
+    TEST_ASSERT(memory.fetch8(0x400000) == 0x90);
 
     try {
         memory.write8(0x400000, 0xCC);
-        assert(false && "Write to executable segment should fail with MemoryFaultException");
+        TEST_ASSERT(false && "Write to executable segment should fail with MemoryFaultException");
     } catch (const MemoryFaultException& e) {
-        assert(e.category() == FaultCategory::WriteViolation);
+        TEST_ASSERT(e.category() == FaultCategory::WriteViolation);
     }
 }
 
@@ -131,9 +131,9 @@ void test_invalid_entry_point_rejection() {
     const auto parsed = Elf64Parser::parse(bin);
     try {
         static_cast<void>(Elf64Loader::load(parsed, memory));
-        assert(false && "Should have thrown LoaderException for invalid entry point");
+        TEST_ASSERT(false && "Should have thrown LoaderException for invalid entry point");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidEntryPoint);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidEntryPoint);
     }
 }
 
@@ -147,9 +147,9 @@ void test_non_executable_entry_point_rejection() {
     const auto parsed = Elf64Parser::parse(bin);
     try {
         static_cast<void>(Elf64Loader::load(parsed, memory));
-        assert(false && "Should have thrown LoaderException for non-executable entry point");
+        TEST_ASSERT(false && "Should have thrown LoaderException for non-executable entry point");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::NonExecutableEntryPoint);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::NonExecutableEntryPoint);
     }
 }
 
@@ -159,7 +159,7 @@ void test_failed_load_rollback() {
 
     // 1. Map pre-existing scratch region at 0x10000
     memory.map(0x10000, 4096, PageFlags::ReadOnly);
-    assert(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x10000)));
+    TEST_ASSERT(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x10000)));
 
     // 2. Build ELF where entry point validation will fail (segment maps at 0x400000, but e_entry is 0x600000)
     std::vector<std::uint8_t> payload = { 0x90, 0xF4 };
@@ -172,24 +172,24 @@ void test_failed_load_rollback() {
     const auto bad_parsed = Elf64Parser::parse(bad_bin);
     try {
         static_cast<void>(Elf64Loader::load(bad_parsed, memory));
-        assert(false && "Should have failed on invalid entry point");
+        TEST_ASSERT(false && "Should have failed on invalid entry point");
     } catch (const LoaderException& e) {
-        assert(e.category() == LoaderErrorCategory::InvalidEntryPoint);
+        TEST_ASSERT(e.category() == LoaderErrorCategory::InvalidEntryPoint);
     }
 
     // 3. Verify Rollback:
     // Newly allocated segment at 0x400000 must be UNMAPPED
-    assert(!memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x400000)));
+    TEST_ASSERT(!memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x400000)));
     // Pre-existing mapping at 0x10000 must be PRESERVED
-    assert(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x10000)));
+    TEST_ASSERT(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x10000)));
 
     // 4. Verify a subsequent valid load succeeds completely
     const auto good_bin = create_test_elf(payload, 0x400000, PF_R | PF_X);
     const auto good_parsed = Elf64Parser::parse(good_bin);
     const auto load_res = Elf64Loader::load(good_parsed, memory);
-    assert(load_res.entry_point == 0x400000);
-    assert(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x400000)));
-    assert(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x10000)));
+    TEST_ASSERT(load_res.entry_point == 0x400000);
+    TEST_ASSERT(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x400000)));
+    TEST_ASSERT(memory.address_space().page_table().is_mapped(GuestVirtualAddress(0x10000)));
 }
 
 void test_stack_allocation_and_guard_page() {
@@ -205,13 +205,13 @@ void test_stack_allocation_and_guard_page() {
     const auto stack = Elf64Loader::setup_user_stack(memory, load_res, 0x7FFFFFF00000ull, 64 * 1024, 4096);
 
     // Assert 16-byte alignment
-    assert((stack.initial_rsp % 16) == 0);
-    assert(stack.stack_base == 0x7FFFFFF00000ull);
-    assert(stack.guard_address == 0x7FFFFFEFF000ull);
+    TEST_ASSERT((stack.initial_rsp % 16) == 0);
+    TEST_ASSERT(stack.stack_base == 0x7FFFFFF00000ull);
+    TEST_ASSERT(stack.guard_address == 0x7FFFFFEFF000ull);
 
     // Usable stack read and write should succeed
     memory.write64(stack.initial_rsp - 8, 0x1122334455667788ull);
-    assert(memory.read64(stack.initial_rsp - 8) == 0x1122334455667788ull);
+    TEST_ASSERT(memory.read64(stack.initial_rsp - 8) == 0x1122334455667788ull);
 
     // Guard page access must throw GuardPageViolation
     bool guard_read_thrown = false;
@@ -220,7 +220,7 @@ void test_stack_allocation_and_guard_page() {
     } catch (const MemoryFaultException& e) {
         guard_read_thrown = (e.category() == FaultCategory::GuardPageViolation);
     }
-    assert(guard_read_thrown);
+    TEST_ASSERT(guard_read_thrown);
 
     bool guard_write_thrown = false;
     try {
@@ -228,7 +228,7 @@ void test_stack_allocation_and_guard_page() {
     } catch (const MemoryFaultException& e) {
         guard_write_thrown = (e.category() == FaultCategory::GuardPageViolation);
     }
-    assert(guard_write_thrown);
+    TEST_ASSERT(guard_write_thrown);
 }
 
 void test_stack_collision_avoidance() {
@@ -253,9 +253,9 @@ void test_stack_collision_avoidance() {
     const auto stack = Elf64Loader::setup_user_stack(memory, res, 0x7FFFFFF00000ull, 64 * 1024, 4096);
 
     // Must have relocated away from 0x7FFFFFF00000
-    assert(stack.stack_base != 0x7FFFFFF00000ull);
-    assert(memory.address_space().page_table().is_mapped(GuestVirtualAddress(stack.stack_base)));
-    assert(memory.address_space().page_table().is_mapped(GuestVirtualAddress(stack.guard_address)));
+    TEST_ASSERT(stack.stack_base != 0x7FFFFFF00000ull);
+    TEST_ASSERT(memory.address_space().page_table().is_mapped(GuestVirtualAddress(stack.stack_base)));
+    TEST_ASSERT(memory.address_space().page_table().is_mapped(GuestVirtualAddress(stack.guard_address)));
 }
 
 void test_multi_segment_loading_and_permissions() {
@@ -316,39 +316,39 @@ void test_multi_segment_loading_and_permissions() {
 
     const auto parsed = Elf64Parser::parse(buffer);
     const auto result = Elf64Loader::load(parsed, memory);
-    assert(result.segments.size() == 3);
+    TEST_ASSERT(result.segments.size() == 3);
 
     // Verify Code segment permissions (RX)
-    assert(memory.read8(0x400000) == 0);
-    assert(memory.fetch8(0x400000) == 0);
+    TEST_ASSERT(memory.read8(0x400000) == 0);
+    TEST_ASSERT(memory.fetch8(0x400000) == 0);
     bool code_write_failed = false;
     try {
         memory.write8(0x400000, 1);
     } catch (const MemoryFaultException& e) {
         code_write_failed = (e.category() == FaultCategory::WriteViolation);
     }
-    assert(code_write_failed);
+    TEST_ASSERT(code_write_failed);
 
     // Verify Data segment permissions (RW)
     memory.write8(0x401000, 42);
-    assert(memory.read8(0x401000) == 42);
+    TEST_ASSERT(memory.read8(0x401000) == 42);
     bool data_exec_failed = false;
     try {
         static_cast<void>(memory.fetch8(0x401000));
     } catch (const MemoryFaultException& e) {
         data_exec_failed = (e.category() == FaultCategory::ExecuteViolation);
     }
-    assert(data_exec_failed);
+    TEST_ASSERT(data_exec_failed);
 
     // Verify ROData segment permissions (R)
-    assert(memory.read8(0x402000) == 0);
+    TEST_ASSERT(memory.read8(0x402000) == 0);
     bool ro_write_failed = false;
     try {
         memory.write8(0x402000, 1);
     } catch (const MemoryFaultException& e) {
         ro_write_failed = (e.category() == FaultCategory::WriteViolation);
     }
-    assert(ro_write_failed);
+    TEST_ASSERT(ro_write_failed);
 
     bool ro_exec_failed = false;
     try {
@@ -356,7 +356,7 @@ void test_multi_segment_loading_and_permissions() {
     } catch (const MemoryFaultException& e) {
         ro_exec_failed = (e.category() == FaultCategory::ExecuteViolation);
     }
-    assert(ro_exec_failed);
+    TEST_ASSERT(ro_exec_failed);
 }
 
 void test_zero_sized_segment_handling() {
@@ -406,8 +406,8 @@ void test_zero_sized_segment_handling() {
 
     const auto parsed = Elf64Parser::parse(buffer);
     const auto result = Elf64Loader::load(parsed, memory);
-    assert(result.segments.size() == 1); // Zero sized was skipped
-    assert(result.entry_point == 0x401000);
+    TEST_ASSERT(result.segments.size() == 1); // Zero sized was skipped
+    TEST_ASSERT(result.entry_point == 0x401000);
 }
 
 void test_execution_loop_statuses() {
@@ -423,9 +423,9 @@ void test_execution_loop_statuses() {
     Cpu cpu1(memory);
     cpu1.state().rip = 0x400000;
     const auto res1 = Elf64Loader::run_guest_program(cpu1, 100);
-    assert(res1.status == ExecutionStatus::Halted);
-    assert(res1.exit_code == 0);
-    assert(cpu1.state().halted);
+    TEST_ASSERT(res1.status == ExecutionStatus::Halted);
+    TEST_ASSERT(res1.exit_code == 0);
+    TEST_ASSERT(cpu1.state().halted);
 
     // 2. Test instruction limit exhaustion (infinite loop: jmp $)
     std::vector<std::uint8_t> loop_code = { 0xEB, 0xFE }; // jmp -2
@@ -436,9 +436,9 @@ void test_execution_loop_statuses() {
     Cpu cpu2(memory);
     cpu2.state().rip = 0x400000;
     const auto res2 = Elf64Loader::run_guest_program(cpu2, 50);
-    assert(res2.status == ExecutionStatus::InstructionLimitReached);
-    assert(res2.exit_code == 2);
-    assert(!cpu2.state().halted);
+    TEST_ASSERT(res2.status == ExecutionStatus::InstructionLimitReached);
+    TEST_ASSERT(res2.exit_code == 2);
+    TEST_ASSERT(!cpu2.state().halted);
 }
 
 void test_end_to_end_elf_execution() {
@@ -454,17 +454,17 @@ void test_end_to_end_elf_execution() {
     const auto parsed = Elf64Parser::parse(bin);
     const auto result = Elf64Loader::load(parsed, memory);
 
-    assert(result.entry_point == 0x400000);
+    TEST_ASSERT(result.entry_point == 0x400000);
 
     Cpu cpu(memory);
     cpu.state().rip = result.entry_point;
     const auto exec_res = Elf64Loader::run_guest_program(cpu, 100);
 
-    assert(exec_res.status == ExecutionStatus::Halted);
-    assert(exec_res.exit_code == 0);
-    assert(cpu.state().halted);
-    assert(cpu.state().read_gpr64(static_cast<std::size_t>(Reg64::RAX)) == 42);
-    assert(cpu.state().instructions_executed == 2);
+    TEST_ASSERT(exec_res.status == ExecutionStatus::Halted);
+    TEST_ASSERT(exec_res.exit_code == 0);
+    TEST_ASSERT(cpu.state().halted);
+    TEST_ASSERT(cpu.state().read_gpr64(static_cast<std::size_t>(Reg64::RAX)) == 42);
+    TEST_ASSERT(cpu.state().instructions_executed == 2);
 }
 
 } // namespace

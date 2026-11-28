@@ -3,7 +3,7 @@
 namespace nexora {
 
 InstructionDecoder::InstructionDecoder(const GuestMemory& memory)
-    : memory_(memory) {}
+    : memory_(&memory) {}
 
 void InstructionDecoder::parse_modrm_sib(Reader& reader, DecodedInstruction& instr) const {
     const auto modrm_byte = reader.read8();
@@ -90,34 +90,63 @@ void InstructionDecoder::parse_modrm_sib(Reader& reader, DecodedInstruction& ins
 }
 
 DecodedInstruction InstructionDecoder::decode(std::uint64_t rip) const {
-    Reader reader{memory_, rip, rip};
+    if (!memory_) {
+        throw DecodeException(rip, "Decoder cannot decode: No guest memory bound to decoder");
+    }
+
+    Reader reader{*memory_, rip, rip};
     DecodedInstruction instr{};
     instr.instruction_rip = rip;
 
     bool has_operand_size_override = false;
+    SegmentOverride seg_override = SegmentOverride::None;
+    RexPrefix rex{};
 
-    // 1. Fetch prefixes
+    // 1. Fetch prefixes (max 15 bytes total instruction length enforced by Reader)
     while (true) {
         const auto byte = reader.read8();
+
+        // Reject unsupported x86-64 instruction prefixes deterministically
+        if (byte == 0xF0 /* LOCK */ || byte == 0xF2 /* REPNE */ || byte == 0xF3 /* REP */ ||
+            byte == 0x67 /* Address size override */ || byte == 0x2E /* CS override */ ||
+            byte == 0x36 /* SS override */ || byte == 0x3E /* DS override */ || byte == 0x26 /* ES override */) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "Unsupported instruction prefix: 0x%02X", byte);
+            throw DecodeException(rip, buf);
+        }
+
         if (byte == 0x66) {
             has_operand_size_override = true;
+            rex = {}; // Legacy prefix cancels prior REX in x86-64
+            continue;
+        }
+        if (byte == 0x64) {
+            seg_override = SegmentOverride::FS;
+            rex = {}; // Legacy prefix cancels prior REX in x86-64
+            continue;
+        }
+        if (byte == 0x65) {
+            seg_override = SegmentOverride::GS;
+            rex = {}; // Legacy prefix cancels prior REX in x86-64
             continue;
         }
         // REX prefix: 0x40 to 0x4F
         if ((byte & 0xF0) == 0x40) {
-            instr.rex.present = true;
-            instr.rex.w = (byte & 0x08) != 0;
-            instr.rex.r = (byte & 0x04) != 0;
-            instr.rex.x = (byte & 0x02) != 0;
-            instr.rex.b = (byte & 0x01) != 0;
-            // Next byte must be opcode or another prefix; fetch opcode
-            instr.opcode = reader.read8();
-            break;
+            rex.present = true;
+            rex.w = (byte & 0x08) != 0;
+            rex.r = (byte & 0x04) != 0;
+            rex.x = (byte & 0x02) != 0;
+            rex.b = (byte & 0x01) != 0;
+            continue;
         }
+
         // First non-prefix byte is opcode
         instr.opcode = byte;
         break;
     }
+
+    instr.ea.segment = seg_override;
+    instr.rex = rex;
 
     // Default operand size: 32-bit (Dword) unless REX.W (Qword) or 0x66 (Word)
     if (instr.rex.w) {
@@ -490,6 +519,12 @@ DecodedInstruction InstructionDecoder::decode(std::uint64_t rip) const {
     }
 
     instr.length = reader.bytes_read();
+    if (instr.length > 15) {
+        throw DecodeException(rip, "Instruction exceeds 15-byte architectural limit");
+    }
+    if (instr.length == 0) {
+        throw DecodeException(rip, "Decoded zero-length instruction");
+    }
     return instr;
 }
 
