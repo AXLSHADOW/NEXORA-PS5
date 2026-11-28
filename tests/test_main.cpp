@@ -23,7 +23,7 @@ void run_elf64_loader_tests();
 
 int main() {
     std::cout << "============================================================\n";
-    std::cout << "  NEXORA Unit Test Suite (M0.4 ELF64 Loader)\n";
+    std::cout << "  NEXORA Unit Test Suite (M0.4.1 Loader Hardening)\n";
     std::cout << "============================================================\n\n";
 
     int failed = 0;
@@ -62,7 +62,7 @@ int main() {
 
     std::cout << "\n============================================================\n";
     if (failed == 0) {
-        std::cout << "  ALL NEXORA M0.4 TESTS PASSED SUCCESSFULLY!\n";
+        std::cout << "  ALL NEXORA M0.4.1 TESTS PASSED SUCCESSFULLY!\n";
         std::cout << "============================================================\n";
         return 0;
     } else {

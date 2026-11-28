@@ -7,7 +7,74 @@
 
 namespace nexora {
 
-PageFlags Elf64Loader::translate_flags(std::uint32_t elf_flags) noexcept {
+namespace {
+
+struct TrackedPage {
+    std::uint64_t vaddr;
+    bool was_newly_mapped;
+    PageFlags original_flags;
+};
+
+class LoadTransaction {
+public:
+    explicit LoadTransaction(GuestMemory& memory) : memory_(memory) {}
+    ~LoadTransaction() {
+        if (!committed_) {
+            rollback();
+        }
+    }
+
+    LoadTransaction(const LoadTransaction&) = delete;
+    LoadTransaction& operator=(const LoadTransaction&) = delete;
+
+    void record_new_mapping(std::uint64_t page_vaddr) {
+        tracked_pages_.push_back({page_vaddr, true, PageFlags::None});
+    }
+
+    void record_modified_mapping(std::uint64_t page_vaddr, PageFlags original_flags) {
+        for (const auto& tp : tracked_pages_) {
+            if (tp.vaddr == page_vaddr) return;
+        }
+        tracked_pages_.push_back({page_vaddr, false, original_flags});
+    }
+
+    void rollback() noexcept {
+        for (auto it = tracked_pages_.rbegin(); it != tracked_pages_.rend(); ++it) {
+            try {
+                if (it->was_newly_mapped) {
+                    if (memory_.address_space().page_table().is_mapped(GuestVirtualAddress(it->vaddr))) {
+                        memory_.unmap(it->vaddr, PAGE_SIZE);
+                    }
+                } else {
+                    if (memory_.address_space().page_table().is_mapped(GuestVirtualAddress(it->vaddr))) {
+                        memory_.protect(it->vaddr, PAGE_SIZE, it->original_flags);
+                    }
+                }
+            } catch (...) {
+                // Rollback must never throw
+            }
+        }
+        tracked_pages_.clear();
+    }
+
+    void commit() noexcept {
+        committed_ = true;
+        tracked_pages_.clear();
+    }
+
+private:
+    GuestMemory& memory_;
+    std::vector<TrackedPage> tracked_pages_;
+    bool committed_{false};
+};
+
+} // namespace
+
+PageFlags Elf64Loader::translate_flags(std::uint32_t elf_flags) {
+    if ((elf_flags & PF_W) && (elf_flags & PF_X)) {
+        throw LoaderException(LoaderErrorCategory::InvalidSegmentPermissions,
+                              "Segment requests simultaneous Write and Execute permissions (W^X violation)");
+    }
     PageFlags flags = PageFlags::Present;
     if (elf_flags & PF_R) {
         flags |= PageFlags::Read;
@@ -54,6 +121,9 @@ Elf64LoadResult Elf64Loader::load(const ParsedElf64& parsed_elf, GuestMemory& me
         }
     }
 
+    // Start Transactional Guard
+    LoadTransaction transaction(memory);
+
     Elf64LoadResult result;
     result.entry_point = parsed_elf.entry_point();
     result.min_vaddr = std::numeric_limits<std::uint64_t>::max();
@@ -62,6 +132,12 @@ Elf64LoadResult Elf64Loader::load(const ParsedElf64& parsed_elf, GuestMemory& me
     for (const auto& ph : load_segments) {
         if (ph.p_memsz == 0) continue;
 
+        // Strict W^X check
+        if ((ph.p_flags & PF_W) && (ph.p_flags & PF_X)) {
+            throw LoaderException(LoaderErrorCategory::InvalidSegmentPermissions,
+                                  "Segment requests simultaneous Write and Execute permissions (W^X violation)");
+        }
+
         const auto page_start = align_down_page(ph.p_vaddr);
         const auto page_end = align_up_page(ph.p_vaddr + ph.p_memsz);
         const auto span_size = page_end - page_start;
@@ -69,17 +145,30 @@ Elf64LoadResult Elf64Loader::load(const ParsedElf64& parsed_elf, GuestMemory& me
         const auto final_flags = translate_flags(ph.p_flags);
 
         // 1. Temporarily map/protect range as ReadWrite to permit host data population
-        try {
-            for (std::uint64_t page = page_start; page < page_end; page += PAGE_SIZE) {
-                if (!memory.address_space().page_table().is_mapped(GuestVirtualAddress(page))) {
+        for (std::uint64_t page = page_start; page < page_end; page += PAGE_SIZE) {
+            const auto page_vaddr = GuestVirtualAddress(page);
+            const auto entry_opt = memory.address_space().page_table().lookup(page_vaddr);
+            if (!entry_opt.has_value()) {
+                try {
                     memory.map(page, PAGE_SIZE, PageFlags::ReadWrite);
-                } else {
+                    transaction.record_new_mapping(page);
+                } catch (const MemoryFaultException& e) {
+                    const auto cat = (e.category() == FaultCategory::AddressOverflow)
+                                     ? LoaderErrorCategory::AddressOverflow
+                                     : LoaderErrorCategory::MemoryMappingFailed;
+                    throw LoaderException(cat, "Failed to map virtual memory for PT_LOAD segment: " + std::string(e.what()));
+                }
+            } else {
+                transaction.record_modified_mapping(page, entry_opt->flags);
+                try {
                     memory.protect(page, PAGE_SIZE, PageFlags::ReadWrite);
+                } catch (const MemoryFaultException& e) {
+                    const auto cat = (e.category() == FaultCategory::AddressOverflow)
+                                     ? LoaderErrorCategory::AddressOverflow
+                                     : LoaderErrorCategory::MemoryMappingFailed;
+                    throw LoaderException(cat, "Failed to protect virtual memory for PT_LOAD segment: " + std::string(e.what()));
                 }
             }
-        } catch (const MemoryFaultException& e) {
-            throw LoaderException(LoaderErrorCategory::AddressOverflow,
-                                  "Failed to map virtual memory for PT_LOAD segment: " + std::string(e.what()));
         }
 
         // 2. Load file data into guest memory
@@ -100,8 +189,10 @@ Elf64LoadResult Elf64Loader::load(const ParsedElf64& parsed_elf, GuestMemory& me
         try {
             memory.protect(page_start, span_size, final_flags);
         } catch (const MemoryFaultException& e) {
-            throw LoaderException(LoaderErrorCategory::AddressOverflow,
-                                  "Failed to set permissions for PT_LOAD segment: " + std::string(e.what()));
+            const auto cat = (e.category() == FaultCategory::AddressOverflow)
+                             ? LoaderErrorCategory::AddressOverflow
+                             : LoaderErrorCategory::MemoryMappingFailed;
+            throw LoaderException(cat, "Failed to set permissions for PT_LOAD segment: " + std::string(e.what()));
         }
 
         // 5. Record segment info
@@ -159,12 +250,141 @@ Elf64LoadResult Elf64Loader::load(const ParsedElf64& parsed_elf, GuestMemory& me
         throw LoaderException(LoaderErrorCategory::NonExecutableEntryPoint, ss.str());
     }
 
+    // Commit transaction: mappings are permanent
+    transaction.commit();
     return result;
 }
 
 Elf64LoadResult Elf64Loader::load_file(const std::filesystem::path& path, GuestMemory& memory) {
     const auto parsed = Elf64Parser::parse_file(path);
     return load(parsed, memory);
+}
+
+StackAllocation Elf64Loader::setup_user_stack(
+    GuestMemory& memory,
+    const Elf64LoadResult& load_result,
+    std::uint64_t preferred_base,
+    std::size_t stack_size,
+    std::size_t guard_size) {
+
+    if (!is_page_aligned(preferred_base)) {
+        throw LoaderException(LoaderErrorCategory::StackAllocationFailed,
+                              "Stack base address must be page aligned");
+    }
+    if (stack_size == 0 || !is_page_aligned(stack_size)) {
+        throw LoaderException(LoaderErrorCategory::StackAllocationFailed,
+                              "Stack size must be non-zero and page aligned");
+    }
+    if (guard_size == 0 || !is_page_aligned(guard_size)) {
+        throw LoaderException(LoaderErrorCategory::StackAllocationFailed,
+                              "Guard size must be non-zero and page aligned");
+    }
+
+    auto check_collision = [&](std::uint64_t start, std::uint64_t end) -> bool {
+        for (const auto& seg : load_result.segments) {
+            const auto seg_start = seg.virtual_address;
+            const auto seg_end = seg.virtual_address + seg.memory_size;
+            if (std::max(start, seg_start) < std::min(end, seg_end)) {
+                return true;
+            }
+        }
+        for (std::uint64_t p = start; p < end; p += PAGE_SIZE) {
+            if (memory.address_space().page_table().is_mapped(GuestVirtualAddress(p))) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::uint64_t candidate_base = preferred_base;
+    bool found_free_region = false;
+
+    if (candidate_base >= guard_size) {
+        const auto candidate_guard = candidate_base - guard_size;
+        const auto candidate_top = candidate_base + stack_size;
+        if (GuestVirtualAddress(candidate_guard).is_canonical() &&
+            GuestVirtualAddress(candidate_top - 1).is_canonical() &&
+            !check_collision(candidate_guard, candidate_top)) {
+            found_free_region = true;
+        }
+    }
+
+    if (!found_free_region) {
+        constexpr std::uint64_t max_user_vaddr = 0x00007FFFFFFFF000ull;
+        std::uint64_t search_base = (candidate_base < max_user_vaddr && candidate_base > 0x10000000ull)
+                                    ? candidate_base : 0x0000700000000000ull;
+        while (search_base >= 0x10000000ull) {
+            const auto candidate_guard = search_base - guard_size;
+            const auto candidate_top = search_base + stack_size;
+            if (GuestVirtualAddress(candidate_guard).is_canonical() &&
+                GuestVirtualAddress(candidate_top - 1).is_canonical() &&
+                !check_collision(candidate_guard, candidate_top)) {
+                candidate_base = search_base;
+                found_free_region = true;
+                break;
+            }
+            if (search_base < 0x10000000ull + 0x100000ull) break;
+            search_base -= 0x100000ull; // Step down 1 MB
+        }
+    }
+
+    if (!found_free_region) {
+        throw LoaderException(LoaderErrorCategory::StackAllocationFailed,
+                              "Failed to locate a collision-free virtual memory region for user stack");
+    }
+
+    const auto guard_addr = candidate_base - guard_size;
+    const auto stack_top = candidate_base + stack_size;
+
+    // 1. Map Guard Page: PageFlags::GuardPage
+    try {
+        memory.map(guard_addr, guard_size, PageFlags::GuardPage);
+    } catch (const MemoryFaultException& e) {
+        throw LoaderException(LoaderErrorCategory::StackAllocationFailed,
+                              "Failed to map stack guard page: " + std::string(e.what()));
+    }
+
+    // 2. Map Usable Stack: PageFlags::ReadWrite
+    try {
+        memory.map(candidate_base, stack_size, PageFlags::ReadWrite);
+    } catch (const MemoryFaultException& e) {
+        memory.unmap(guard_addr, guard_size);
+        throw LoaderException(LoaderErrorCategory::StackAllocationFailed,
+                              "Failed to map usable stack: " + std::string(e.what()));
+    }
+
+    // 3. Align initial RSP to 16-byte boundary (System V AMD64 ABI requirement)
+    const auto initial_rsp = stack_top & ~0xFull;
+
+    StackAllocation alloc;
+    alloc.guard_address = guard_addr;
+    alloc.stack_base = candidate_base;
+    alloc.stack_size = stack_size;
+    alloc.initial_rsp = initial_rsp;
+    return alloc;
+}
+
+ExecutionResult Elf64Loader::run_guest_program(Cpu& cpu, std::uint64_t max_instructions) {
+    ExecutionResult result;
+    try {
+        cpu.run(max_instructions);
+        result.instructions_executed = cpu.state().instructions_executed;
+        if (cpu.state().halted) {
+            result.status = ExecutionStatus::Halted;
+            result.exit_code = 0;
+            result.message = "CPU reached HLT instruction.";
+        } else {
+            result.status = ExecutionStatus::InstructionLimitReached;
+            result.exit_code = 2;
+            result.message = "Instruction execution limit reached without HLT.";
+        }
+    } catch (const std::exception& e) {
+        result.instructions_executed = cpu.state().instructions_executed;
+        result.status = ExecutionStatus::Faulted;
+        result.exit_code = 1;
+        result.message = "Guest execution failed with exception: " + std::string(e.what());
+    }
+    return result;
 }
 
 } // namespace nexora

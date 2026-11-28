@@ -22,7 +22,10 @@ enum class LoaderErrorCategory : std::uint8_t {
     OverlappingSegments,
     InvalidEntryPoint,
     NonExecutableEntryPoint,
-    IoError
+    IoError,
+    MemoryMappingFailed,
+    InvalidSegmentPermissions,
+    StackAllocationFailed
 };
 
 [[nodiscard]] inline std::string_view loader_error_category_name(LoaderErrorCategory category) noexcept {
@@ -43,6 +46,9 @@ enum class LoaderErrorCategory : std::uint8_t {
         case LoaderErrorCategory::InvalidEntryPoint:         return "InvalidEntryPoint";
         case LoaderErrorCategory::NonExecutableEntryPoint:    return "NonExecutableEntryPoint";
         case LoaderErrorCategory::IoError:                   return "IoError";
+        case LoaderErrorCategory::MemoryMappingFailed:       return "MemoryMappingFailed";
+        case LoaderErrorCategory::InvalidSegmentPermissions: return "InvalidSegmentPermissions";
+        case LoaderErrorCategory::StackAllocationFailed:     return "StackAllocationFailed";
     }
     return "UnknownLoaderError";
 }

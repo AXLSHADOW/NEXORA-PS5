@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace nexora {
 
@@ -19,10 +20,16 @@ inline constexpr std::uint64_t PAGE_FRAME_MASK = ~PAGE_MASK;
 }
 
 [[nodiscard]] constexpr std::uint64_t align_up_page(std::uint64_t address) noexcept {
+    if (address > (std::numeric_limits<std::uint64_t>::max() - PAGE_MASK)) {
+        return address & PAGE_FRAME_MASK;
+    }
     return (address + PAGE_MASK) & PAGE_FRAME_MASK;
 }
 
 [[nodiscard]] constexpr std::uint64_t page_count_for_bytes(std::uint64_t size) noexcept {
+    if (size > (std::numeric_limits<std::uint64_t>::max() - PAGE_MASK)) {
+        return (std::numeric_limits<std::uint64_t>::max() >> PAGE_SHIFT) + 1;
+    }
     return (size + PAGE_MASK) >> PAGE_SHIFT;
 }
 

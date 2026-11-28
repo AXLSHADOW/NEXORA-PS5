@@ -15,7 +15,7 @@ namespace {
 void print_banner() {
     std::cout << "====================================================================\n";
     std::cout << "  NEXORA — PlayStation 5 Architecture Emulator (Windows x64)\n";
-    std::cout << "  Core Engine: nexora_core | Milestone: M0.4 ELF64 Loader\n";
+    std::cout << "  Core Engine: nexora_core | Milestone: M0.4.1 Loader Hardening\n";
     std::cout << "====================================================================\n\n";
 }
 
@@ -104,7 +104,7 @@ int run_internal_self_test() {
     cpu.state().rip = 0x1000;
 
     std::cout << "[NEXORA] Starting CPU execution at guest RIP 0x1000...\n";
-    cpu.run(1000);
+    const auto exec_res = nexora::Elf64Loader::run_guest_program(cpu, 1000);
 
     print_cpu_diagnostics(cpu);
 
@@ -112,7 +112,7 @@ int run_internal_self_test() {
     const auto r9 = cpu.state().read_gpr64(static_cast<std::size_t>(nexora::Reg64::R9));
     const auto rcx = cpu.state().read_gpr64(static_cast<std::size_t>(nexora::Reg64::RCX));
 
-    if (rax == 52 && r9 == 0x1122334455667788ull && rcx == 0 && cpu.state().halted) {
+    if (rax == 52 && r9 == 0x1122334455667788ull && rcx == 0 && exec_res.status == nexora::ExecutionStatus::Halted) {
         std::cout << "[NEXORA] Verification PASSED: Guest execution matched expected architectural state.\n";
         return 0;
     } else {
@@ -158,31 +158,33 @@ int load_and_run_elf(const std::filesystem::path& elf_path) {
         }
         std::cout << "---------------------------------\n\n";
 
-        // Setup a 64KB stack at canonical user space: 0x7FFFFFF00000 - 0x7FFFFFF10000
-        constexpr std::uint64_t stack_base = 0x7FFFFFF00000ull;
-        constexpr std::size_t stack_size = 64 * 1024;
-        constexpr std::uint64_t stack_top = stack_base + stack_size;
-
-        memory.map(stack_base, stack_size, nexora::PageFlags::ReadWrite);
+        // Setup collision-free user stack with bottom guard page
+        const auto stack = nexora::Elf64Loader::setup_user_stack(memory, result);
 
         // Initialize CPU
         nexora::Cpu cpu(memory);
         cpu.state().rip = result.entry_point;
-        cpu.state().write_gpr64(static_cast<std::size_t>(nexora::Reg64::RSP), stack_top);
+        cpu.state().write_gpr64(static_cast<std::size_t>(nexora::Reg64::RSP), stack.initial_rsp);
 
         std::cout << "[NEXORA] Starting CPU execution at entry point 0x"
-                  << std::hex << result.entry_point << " (RSP=0x" << stack_top << ")...\n" << std::dec;
+                  << std::hex << result.entry_point
+                  << " (RSP=0x" << stack.initial_rsp
+                  << ", StackBase=0x" << stack.stack_base
+                  << ", Guard=0x" << stack.guard_address << ")...\n" << std::dec;
 
-        cpu.run(1'000'000);
+        const auto exec_result = nexora::Elf64Loader::run_guest_program(cpu, 1'000'000);
 
         print_cpu_diagnostics(cpu);
 
-        if (cpu.state().halted) {
-            std::cout << "[NEXORA] Execution completed: CPU reached HLT instruction.\n";
+        if (exec_result.status == nexora::ExecutionStatus::Halted) {
+            std::cout << "[NEXORA] Execution completed: " << exec_result.message << "\n";
             return 0;
+        } else if (exec_result.status == nexora::ExecutionStatus::InstructionLimitReached) {
+            std::cerr << "[NEXORA] Execution halted: " << exec_result.message << "\n";
+            return 2;
         } else {
-            std::cout << "[NEXORA] Execution completed: Instruction limit reached without HLT.\n";
-            return 0;
+            std::cerr << "[NEXORA] Execution fault: " << exec_result.message << "\n";
+            return 1;
         }
 
     } catch (const nexora::LoaderException& e) {

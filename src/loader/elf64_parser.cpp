@@ -67,9 +67,13 @@ ParsedElf64 Elf64Parser::parse(std::span<const std::uint8_t> data) {
     }
 
     // 7. Validate Object Type
-    if (ehdr.e_type != ET_EXEC && ehdr.e_type != ET_DYN) {
+    if (ehdr.e_type != ET_EXEC) {
+        if (ehdr.e_type == ET_DYN) {
+            throw LoaderException(LoaderErrorCategory::UnsupportedType,
+                                  "ET_DYN (PIE/shared object) requires dynamic relocations which are not yet supported; only ET_EXEC is supported");
+        }
         throw LoaderException(LoaderErrorCategory::UnsupportedType,
-                              "Unsupported ELF type; expected ET_EXEC (2) or ET_DYN (3)");
+                              "Unsupported ELF type; expected ET_EXEC (2)");
     }
 
     // 8. Validate Header Sizes
@@ -112,6 +116,12 @@ ParsedElf64 Elf64Parser::parse(std::span<const std::uint8_t> data) {
             const auto& ph = result.program_headers[i];
 
             if (ph.p_type == PT_LOAD) {
+                // Strict W^X Enforcement check
+                if ((ph.p_flags & PF_W) && (ph.p_flags & PF_X)) {
+                    throw LoaderException(LoaderErrorCategory::InvalidSegmentPermissions,
+                                          "Segment requests simultaneous Write and Execute permissions (W^X violation)");
+                }
+
                 // File offset bounds
                 if (ph.p_offset > data.size() || ph.p_filesz > (data.size() - ph.p_offset)) {
                     throw LoaderException(LoaderErrorCategory::TruncatedFile,
@@ -136,6 +146,10 @@ ParsedElf64 Elf64Parser::parse(std::span<const std::uint8_t> data) {
                     if (ph.p_vaddr > (std::numeric_limits<std::uint64_t>::max() - (ph.p_memsz - 1))) {
                         throw LoaderException(LoaderErrorCategory::AddressOverflow,
                                               "Segment memory range overflows 64-bit integer limit");
+                    }
+                    if (ph.p_vaddr + ph.p_memsz > (std::numeric_limits<std::uint64_t>::max() - PAGE_MASK)) {
+                        throw LoaderException(LoaderErrorCategory::AddressOverflow,
+                                              "Segment memory range causes page-alignment integer overflow");
                     }
                     const GuestVirtualAddress end_vaddr(ph.p_vaddr + ph.p_memsz - 1);
                     if (!end_vaddr.is_canonical()) {

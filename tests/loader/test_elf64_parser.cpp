@@ -141,7 +141,7 @@ void test_unsupported_architecture_rejection() {
 
 void test_unsupported_type_rejection() {
     auto ehdr = make_valid_ehdr();
-    ehdr.e_type = ET_REL; // Relocatable object instead of EXEC/DYN
+    ehdr.e_type = ET_REL; // Relocatable object instead of EXEC
     const auto bin = build_elf_binary(ehdr, {make_valid_phdr()});
 
     try {
@@ -149,6 +149,33 @@ void test_unsupported_type_rejection() {
         assert(false && "Should have thrown LoaderException");
     } catch (const LoaderException& e) {
         assert(e.category() == LoaderErrorCategory::UnsupportedType);
+    }
+}
+
+void test_et_dyn_unsupported_rejection() {
+    auto ehdr = make_valid_ehdr();
+    ehdr.e_type = ET_DYN; // Dynamic / PIE binary rejected until relocations exist
+    const auto bin = build_elf_binary(ehdr, {make_valid_phdr()});
+
+    try {
+        static_cast<void>(Elf64Parser::parse(bin));
+        assert(false && "Should have thrown LoaderException for ET_DYN");
+    } catch (const LoaderException& e) {
+        assert(e.category() == LoaderErrorCategory::UnsupportedType);
+    }
+}
+
+void test_strict_wx_violation_rejection() {
+    auto ehdr = make_valid_ehdr();
+    auto phdr = make_valid_phdr();
+    phdr.p_flags = PF_R | PF_W | PF_X; // Requests both W and X
+    const auto bin = build_elf_binary(ehdr, {phdr});
+
+    try {
+        static_cast<void>(Elf64Parser::parse(bin));
+        assert(false && "Should have thrown LoaderException for W^X violation");
+    } catch (const LoaderException& e) {
+        assert(e.category() == LoaderErrorCategory::InvalidSegmentPermissions);
     }
 }
 
@@ -274,6 +301,20 @@ void test_overlapping_load_segments_rejection() {
     }
 }
 
+void test_section_header_truncation_rejection() {
+    auto ehdr = make_valid_ehdr();
+    ehdr.e_shnum = 2;
+    ehdr.e_shoff = 0x100000; // Points way past the end of buffer
+    const auto bin = build_elf_binary(ehdr, {make_valid_phdr()});
+
+    try {
+        static_cast<void>(Elf64Parser::parse(bin));
+        assert(false && "Should have thrown LoaderException for truncated section header");
+    } catch (const LoaderException& e) {
+        assert(e.category() == LoaderErrorCategory::TruncatedFile);
+    }
+}
+
 } // namespace
 
 void run_elf64_parser_tests() {
@@ -284,6 +325,8 @@ void run_elf64_parser_tests() {
     test_unsupported_version_rejection();
     test_unsupported_architecture_rejection();
     test_unsupported_type_rejection();
+    test_et_dyn_unsupported_rejection();
+    test_strict_wx_violation_rejection();
     test_truncated_file_rejection();
     test_invalid_header_size_rejection();
     test_filesz_exceeds_memsz_rejection();
@@ -291,6 +334,7 @@ void run_elf64_parser_tests() {
     test_address_overflow_rejection();
     test_invalid_alignment_rejection();
     test_overlapping_load_segments_rejection();
+    test_section_header_truncation_rejection();
 }
 
 } // namespace nexora
