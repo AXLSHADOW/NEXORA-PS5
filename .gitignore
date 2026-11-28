@@ -1,0 +1,10 @@
+/build/
+/out/
+/dist/
+/.vs/
+*.user
+*.suo
+*.log
+*.zip
+__pycache__/
+*.pyc
